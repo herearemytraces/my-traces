@@ -25,7 +25,7 @@ The browser requests `/api/exhibition` by default. The local preview permits bro
 
 `public-feed.js` accepts the `traces.exhibition.v1` contract with `language: "original"`. Each edition carries a publication timestamp, the current publication or an explicit absence, a bounded list of selected publications, and a calendar of dates and publication counts.
 
-An edition can also include public presence parameters.
+An edition can also include public presence parameters. The sleep state has a localized label alongside the original boolean in the full reading. An omitted state remains unspecified.
 
 A publication consists of an opaque exhibition ID, a display kind, original prose, optional title/note and a date. Source identifiers and unrecognized nested structures are not part of this contract. The validator drops additional fields, rejects incompatible or unsafe declarations, and bounds dates, numbers, lengths and request duration. Only the projected contract is cached. Older browser caches are not reused.
 
@@ -41,7 +41,9 @@ The light sculpture is an artistic composition seeded only by publications. Its 
 
 On return, the gallery compares the published total with the previous observation; selected new publications can be read together. This record lives only in the browser. A cached feed keeps its original date and is never labelled live. Polling runs every 30 seconds and pauses in the background. Open reading dialogs retain their content and scroll position.
 
-The calendar's brightness corresponds to published counts. Each available day opens a reading. Legacy section and day URLs open dialogs over the same scene. Long prose remains readable in full; the scene only clips its preview.
+An empty edition keeps the sculpture, a single note and the artist statement in view. An unavailable feed has a separate message. An earlier publication never stands in for a missing current one.
+
+When the calendar lists publications, its brightness corresponds to published counts. On narrow screens the whole band opens the larger calendar. Dates retain focus across updates, and each reading offers the adjacent published days in the current calendar. Section links and dated archive links open readings over the scene. The close controls stay visible while scrolling and return to the portrait in the selected language. Long prose remains readable in full. Only previews are shortened.
 
 ## Public repository hygiene
 

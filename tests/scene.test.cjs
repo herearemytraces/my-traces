@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const Feed = require("../public-feed.js");
 const Copy = require("../i18n.js");
+const Pages = require("../public-pages.js");
 
 const PUBLISHED = "2026-10-05T08:00:00.000Z";
 const RECEIVED = "2026-10-05T09:00:00.000Z";
@@ -39,20 +40,32 @@ function scene(language, publication, options = {}) {
     [Feed.CACHE_KEY]: JSON.stringify({ version: 1, feed: publication, received_at: RECEIVED }),
   });
   const sinks = new Map();
+  let nextId = 0;
   function sink(selector) {
     if (!sinks.has(selector)) sinks.set(selector, {
       innerHTML: "", textContent: "", dataset: {}, offsetWidth: 0,
-      classList: { add() {}, remove() {} },
+      classList: { add() {}, remove() {}, toggle() {} },
+      children: [], attributes: new Map(),
+      style: { getPropertyValue(key) { return this[key]; }, setProperty(key, value) { this[key] = value; } },
+      setAttribute(key, value) { this.attributes.set(key, value); },
+      hasAttribute(key) { return this.attributes.has(key); },
+      removeAttribute(key) { this.attributes.delete(key); },
+      insertBefore(node, next) {
+        this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node);
+        node.remove = () => this.children.splice(this.children.indexOf(node), 1);
+      },
+      contains(node) { return this.children.includes(node); },
+      focus() { context.document.activeElement = this; },
       querySelector: child => sink(selector + " " + child),
-      addEventListener() {}, close() {},
+      addEventListener() {}, close() {}, after() {}, before() {},
     });
     return sinks.get(selector);
   }
   const root = { querySelector: sink, querySelectorAll: () => [], addEventListener() {} };
-  const window = { TracesCopy: Copy, localStorage: storage, addEventListener() {} };
+  const window = { TracesCopy: Copy, TracesPublicPages: Pages, localStorage: storage, addEventListener() {} };
   const context = vm.createContext({
     window,
-    document: { hidden: false, documentElement: {}, addEventListener() {}, querySelector: selector => selector === "#app-root" ? root : null },
+    document: { createElement: tag => sink(tag + ++nextId), hidden: false, documentElement: {}, addEventListener() {}, querySelector: selector => selector === "#app-root" ? root : null },
     location: { search: "?lang=" + language, pathname: "/", hash: "#/art", origin: "https://example.test" },
     TracesFeed: options.feed || Feed,
     TracesLight: { create: () => ({ setPublication() {} }) },
@@ -149,6 +162,7 @@ for (const language of ["en", "zh"]) {
       const cells = [...view.zone("presence").matchAll(/<dd\b([^>]*)>([\s\S]*?)<\/dd>/g)];
       const values = cells.map(match => decodePresentation(match[2]));
       assert.equal(values[0], publication.presence.mode);
+      assert.equal(values.at(-2), Copy[language][is_sleeping ? "sleeping" : "awake"]);
       assert.equal(values.at(-1), String(is_sleeping));
       for (const [index, cell] of cells.entries()) {
         const title = cell[1].match(/\btitle="([^"]*)"/);
@@ -220,5 +234,73 @@ test("offline editions report unknown changes rather than a fabricated zero", ()
   for (const language of ["en", "zh"]) {
     const view = scene(language, null, { storage });
     assert.equal(view.evaluate("returnNote()"), Copy[language].unknownChanges);
+  }
+});
+
+test("an empty edition has one statement and no unavailable archive controls", () => {
+  const view = scene("en", { ...payload(), entries: [], current: null, calendar: { year: 2026, month: 10, days: [] } });
+  view.render();
+  assert.equal(view.evaluate("root.querySelector('.quiet-edition p').textContent"), Copy.en.emptyEdition);
+  for (const selector of [".time-shore", ".current-zone", ".details", ".fragments", ".return-note"]) {
+    assert.equal(view.evaluate("root.querySelector('" + selector + "').hidden"), true);
+  }
+  assert.equal(view.evaluate("root.querySelector('.quiet-edition').hidden"), false);
+});
+
+test("dates remain accessible when only earlier readings have been published", () => {
+  const view = scene("zh", { ...payload(), entries: [], current: null });
+  view.render();
+  assert.equal(view.evaluate("root.querySelector('.time-shore').hidden"), false);
+  assert.equal(view.evaluate("root.querySelector('.days').children[0].href"), "/?lang=zh#/art/traces/2026/10/05");
+});
+
+test("readings preserve language and resolve canonical and legacy addresses", () => {
+  const view = scene("zh", payload());
+  for (const page of Pages.slice(1)) {
+    assert.equal(view.evaluate("readingPath('" + page.reader + "')"), page.path + "?lang=zh");
+    assert.equal(view.evaluate("readingRoute('" + page.path + "','').kind"), page.reader);
+    assert.equal(view.evaluate("readingRoute('/','#"+ page.path +"').kind"), page.reader);
+  }
+  for (const kind of ["current", "presence", "new", "hypothesis", "contradiction", "stream"]) {
+    const hash = new URL(view.evaluate("readingPath('" + kind + "')"), "https://example.test").hash;
+    assert.equal(view.evaluate("readingRoute('/','" + hash + "').kind"), kind);
+  }
+  assert.equal(view.evaluate("readingRoute('/','#/art/traces/2026/10/05').date"), "2026-10-05");
+  assert.equal(view.evaluate("readingRoute('/art/traces/2026/02/30','').date"), undefined);
+  assert.equal(view.evaluate("readingRoute('/art/toString','').kind"), null);
+});
+
+test("calendar updates counts in place and moves focus when a day disappears", () => {
+  const view = scene("en", payload());
+  view.render();
+  const day = view.evaluate("root.querySelector('.days').children[0]");
+  day.focus();
+  view.render();
+  assert.equal(view.evaluate("document.activeElement"), day);
+  view.evaluate("updateCalendar({year:2026, month:10, days:[{date:'2026-10-02',count:1},{date:'2026-10-05',count:3}]})");
+  assert.equal(view.evaluate("root.querySelector('.days').children[1]"), day);
+  assert.equal(day.attributes.get("aria-label"), "5 October 2026 · 3 traces");
+  view.evaluate("updateCalendar({year:2026, month:10, days:[{date:'2026-10-02',count:1}]})");
+  assert.equal(view.evaluate("document.activeElement === root.querySelector('.calendar-heading')"), true);
+  assert.equal(view.evaluate("root.querySelector('main .calendar-notice').textContent"), Copy.en.dayRemoved);
+});
+
+test("previous and next links skip days with no publications", () => {
+  const view = scene("en", payload());
+  const days = [0, 3, 0, 5, 0, 0, 1].map((count,index) => ({ date: "2026-10-0" + (index + 1), count }));
+  view.context.days = days;
+  assert.equal(view.evaluate("adjacentDays(days,'2026-10-04')[0].date"), "2026-10-02");
+  assert.equal(view.evaluate("adjacentDays(days,'2026-10-04')[1].date"), "2026-10-07");
+  assert.equal(view.evaluate("adjacentDays(days,'2026-10-07')[1]"), undefined);
+});
+
+test("missing sleep data never implies an awake or sleeping state", () => {
+  const publication = payload();
+  delete publication.presence.is_sleeping;
+  for (const language of ["en", "zh"]) {
+    const view = scene(language, publication);
+    view.render();
+    assert.doesNotMatch(view.zone("presence"), /sleep-label/);
+    assert.ok(view.zone("presence").includes('<dd title="—">—</dd>'));
   }
 });

@@ -80,7 +80,7 @@ test("unbounded prose, incompatible IDs, and duplicate archive IDs are rejected"
 });
 
 test("original parameters have strict scalar bounds", () => {
-  for (const presence of [{ total: -1 }, { artifacts: 1.5 }, { is_sleeping: "false" }, { mode: "x".repeat(81) }]) {
+  for (const presence of [{ total: -1 }, { artifacts: 1.5 }, { is_sleeping: "false" }, { is_sleeping: "true" }, { mode: "x".repeat(81) }]) {
     assert.throws(() => Feed.project({ ...payload(), presence }));
   }
 });
